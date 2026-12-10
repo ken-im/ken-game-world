@@ -412,9 +412,6 @@ erDiagram
 ```powershell
 cd D:\ken-im\ken-game-world
 
-# 0) 작업 브랜치 생성 (.cursorrules 브랜치 전략)
-git checkout -b feature/kgw-init
-
 # 1) uv 프로젝트 초기화 (앱 프로젝트이므로 패키지 빌드 없음)
 uv init --bare --python 3.12
 uv python pin 3.12
@@ -457,11 +454,11 @@ ref/
 ```powershell
 git add .
 git commit -m "[Feat] Ken's Game World 초기 구조 및 오목 MVP"
-git push -u origin feature/kgw-init
+git push origin main
 ```
 
-- GitHub에서 `feature/kgw-init` → `main` Pull Request를 만들어 변경 내용을 확인한 뒤 Merge한다(1인 개발이라도 변경 이력 확인용으로 권장).
-- Streamlit Cloud는 **`main` 브랜치**를 배포하므로, Merge 시점이 곧 배포 시점이다.
+- 1인 개발이므로 작업 브랜치·Pull Request 없이 **`main`에 직접 커밋하고 push**한다.
+- Streamlit Cloud는 **`main` 브랜치**를 배포하므로, push 시점이 곧 배포 시점이다. push 전에 로컬에서 실행·테스트(`uv run pytest`)를 먼저 확인한다.
 
 ### 6.3. Streamlit Community Cloud 배포
 
@@ -492,7 +489,7 @@ git push -u origin feature/kgw-init
      ```
 
 5. **Deploy** → 빌드 로그에서 오류 없이 기동되는지 확인
-6. 이후에는 `main`에 push(Merge)할 때마다 자동 재배포된다. Secrets 변경은 앱 **Settings → Secrets**에서 한다.
+6. 이후에는 `main`에 push할 때마다 자동 재배포된다. Secrets 변경은 앱 **Settings → Secrets**에서 한다.
 
 ### 6.4. 배포 후 점검 (Smoke Test)
 
@@ -516,12 +513,14 @@ git push -u origin feature/kgw-init
 
 ## 7. 개발 단계 (마일스톤)
 
-| 단계 | 브랜치 | 내용 | 완료 기준 |
-| --- | --- | --- | --- |
-| M0 | `feature/kgw-init` | uv 초기화, DB 연결, `init_db` | 로컬에서 빈 화면 기동, 테이블 생성 |
-| M1 | `feature/auth` | 로그인 + 별칭, `seed_users` | 사전 등록 계정으로 로그인 |
-| M2 | `feature/omok-rules` | `games/base.py`, 오목 규칙 + pytest | 승리/금지 착수 테스트 통과 |
-| M3 | `feature/room` | 로비, 방 생성/입장, 대기실, 폴링 | 두 브라우저에서 같은 방 입장 |
-| M4 | `feature/omok-play` | 착수 트랜잭션, 보드 렌더링, 승패/기권 | 6.4 Smoke Test 1~6 통과 |
-| M5 | `feature/deploy` | `requirements.txt`, Streamlit Cloud 배포 | 배포 URL에서 6.4 전체 통과 |
-| 이후 | | 접속 끊김 처리, 재대국, 관리자 화면, 디자인 보완, 두 번째 게임 | [PRD-game 6장](./PRD-game-20261210.md#6-로드맵) |
+모든 단계는 `main`에 직접 커밋한다. 단계마다 완료 기준을 확인한 뒤 push한다.
+
+| 단계 | 내용 | 완료 기준 |
+| --- | --- | --- |
+| M0 | uv 초기화, DB 연결, `init_db` | 로컬에서 빈 화면 기동, 테이블 생성 |
+| M1 | 로그인 + 별칭, `seed_users` | 사전 등록 계정으로 로그인 |
+| M2 | `games/base.py`, 오목 규칙 + pytest | 승리/금지 착수 테스트 통과 |
+| M3 | 로비, 방 생성/입장, 대기실, 폴링 | 두 브라우저에서 같은 방 입장 |
+| M4 | 착수 트랜잭션, 보드 렌더링, 승패/기권 | 6.4 Smoke Test 1~6 통과 |
+| M5 | `requirements.txt`, Streamlit Cloud 배포 | 배포 URL에서 6.4 전체 통과 |
+| 이후 | 접속 끊김 처리, 재대국, 관리자 화면, 디자인 보완, 두 번째 게임 | [PRD-game 6장](./PRD-game-20261210.md#6-로드맵) |

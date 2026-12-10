@@ -84,7 +84,7 @@ FinSight와 동일하게 **uv**로 Python 버전·가상환경·패키지를 모
 
 - 이미 사용 중인 Cursor를 그대로 쓴다.
 - 권장 확장: **Python**, **Ruff**(오픈 소스 린터/포매터), **Markdown Preview** 기본 기능.
-- 프로젝트 공통 규칙은 FinSight의 `ref/.cursorrules`를 신규 프로젝트 루트로 옮겨 재사용한다(Type Hint 필수, `logging` 사용, 브랜치/커밋 접두사 등). Pandas 관련 규칙은 이번 프로젝트에서는 해당 사항이 적다.
+- 프로젝트 공통 규칙은 FinSight의 `ref/.cursorrules`를 신규 프로젝트 루트로 옮겨 재사용한다(Type Hint 필수, `logging` 사용, 커밋 접두사 등). 단, 브랜치 전략은 적용하지 않는다. 1인 개발이므로 `main`에 직접 커밋한다. Pandas 관련 규칙은 이번 프로젝트에서는 해당 사항이 적다.
 
 ---
 
