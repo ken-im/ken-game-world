@@ -31,8 +31,9 @@ PRD 비기능 요구사항에서 "실시간 응답은 목표가 아니며 지연
 | 구분 | 값 | 비고 |
 | --- | --- | --- |
 | 서비스명 | **Ken's Game World** | 화면 타이틀, 참가자 안내용 |
-| 코드명 / 패키지명 | `kgw` | Python 패키지, DB명, 로그 파일 접두사 |
-| GitHub 저장소 | `ken-im/ken-game-world` | `git@github.com:ken-im/ken-game-world.git` |
+| 코드명 / 패키지명 | `kgw` | Python 패키지, 로그 파일 접두사 |
+| Neon 프로젝트 / DB명 | `ken's game world` / `neondb` | 게임 전용 Neon 프로젝트. DB는 기본 생성되는 `neondb` 사용 |
+| GitHub 저장소 | `ken-im/ken-game-world` | `https://github.com/ken-im/ken-game-world.git` |
 | 로컬 작업 폴더 | `D:\ken-im\ken-game-world` | |
 | 배포 URL(예정) | `https://kens-game-world.streamlit.app` | Streamlit Cloud 사용자 지정 서브도메인. 사용 가능 여부는 배포 시 확인 |
 | 첫 번째 게임 | 오목 (`game_key = "omok"`) | |
@@ -487,7 +488,7 @@ git push -u origin feature/kgw-init
    - Secrets:
 
      ```toml
-     DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@HOST/kgw?sslmode=require"
+     DATABASE_URL = "postgresql+psycopg://USER:PASSWORD@HOST/neondb?sslmode=require"
      ```
 
 5. **Deploy** → 빌드 로그에서 오류 없이 기동되는지 확인

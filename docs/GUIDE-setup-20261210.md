@@ -95,40 +95,34 @@ FinSight와 동일하게 **uv**로 Python 버전·가상환경·패키지를 모
 게임 전용 신규 저장소 **`ken-im/ken-game-world`**를 사용한다.
 
 1. https://github.com/ken-im/ken-game-world 접속, 본인 계정에 쓰기 권한이 있는지 확인한다.
-2. 로컬 클론 위치는 `D:\ken-im\ken-game-world`이며, SSH 주소(`git@github.com:ken-im/ken-game-world.git`)로 클론되어 있다. SSH 키가 GitHub 계정에 등록되어 있어야 push할 수 있다.
+2. 로컬 클론 위치는 `D:\ken-im\ken-game-world`이며, HTTPS 주소(`https://github.com/ken-im/ken-game-world.git`)로 클론되어 있다. 첫 push 시 Git Credential Manager가 GitHub 로그인 창을 띄우며, 한 번 인증하면 자격 증명이 저장된다.
 
    ```powershell
-   ssh -T git@github.com   # "Hi ken-im! You've successfully authenticated" 확인
+   git remote -v        # origin이 https://github.com/ken-im/ken-game-world.git 인지 확인
+   git ls-remote origin # 인증 및 접근 권한 확인 (오류 없이 ref 목록 출력)
    ```
 
 3. 저장소 가시성(Public/Private)을 확인한다. 둘 다 Streamlit Community Cloud 배포가 가능하다. 단, **비밀번호·DB 연결 문자열은 어떤 경우에도 커밋하지 않는다**(Secrets로만 관리).
 
 ### 3.2. Neon DB — 게임용 데이터베이스 생성
 
-FinSight의 데이터와 섞이지 않도록 **게임 전용 데이터베이스**를 만든다. 두 가지 방법 중 하나를 선택한다.
+FinSight의 데이터와 섞이지 않도록 **게임 전용 Neon 프로젝트**를 새로 만든다. 리전을 앱 서버와 가깝게 고를 수 있고, 컴퓨트 사용량도 FinSight와 분리된다(무료 플랜의 프로젝트 개수 한도는 확인 필요).
 
-| 방법 | 장점 | 단점 |
-| --- | --- | --- |
-| **A. 새 Neon 프로젝트 생성 (권장)** | 리전을 앱 서버와 가깝게 고를 수 있음. FinSight와 컴퓨트 사용량이 분리됨 | 무료 플랜 프로젝트 개수 한도 확인 필요 |
-| B. 기존 프로젝트에 새 데이터베이스 추가 | 가장 간단 | 기존 리전(예: Singapore)을 그대로 사용. 컴퓨트 사용량을 FinSight와 공유 |
+> **리전 선택 팁**: Streamlit Community Cloud 앱 서버는 미국에 있다. 게임 화면은 2~3초마다 DB를 조회(폴링)하므로, 앱 서버와 DB가 가까울수록 응답이 빠르다. 그래서 **AWS US East (N. Virginia)** 리전을 권장한다.
 
-> **리전 선택 팁**: Streamlit Community Cloud 앱 서버는 미국에 있다. 게임 화면은 2~3초마다 DB를 조회(폴링)하므로, 앱 서버와 DB가 가까울수록 응답이 빠르다. 방법 A라면 **AWS US East (N. Virginia)** 리전을 권장한다. 지연이 크지 않은 게임이므로 방법 B도 사용에는 지장이 없다.
-
-**절차 (방법 A 기준)**
+**절차**
 
 1. https://console.neon.tech 로그인
-2. **New Project** → 이름 `kgw` → PostgreSQL 버전 기본값 → 리전 `AWS US East (N. Virginia)` → 생성
-3. 기본 데이터베이스명을 `kgw`로 지정(또는 기본 `neondb` 사용)
+2. **New Project** → 이름 `ken's game world` → PostgreSQL 버전 기본값 → 리전 `AWS US East (N. Virginia)` → 생성
+3. 데이터베이스는 프로젝트 생성 시 자동으로 만들어지는 기본 `neondb`를 그대로 사용한다(별도 생성 불필요).
 4. 대시보드의 **Connect** 버튼 → 연결 문자열 복사
 5. 연결 문자열 형식을 FinSight와 동일하게 맞춘다(드라이버는 코드에서 자동 보정되지만 명시를 권장).
 
    ```
-   postgresql+psycopg://USER:PASSWORD@ep-xxxx.us-east-1.aws.neon.tech/kgw?sslmode=require
+   postgresql+psycopg://USER:PASSWORD@ep-xxxx.us-east-1.aws.neon.tech/neondb?sslmode=require
    ```
 
 6. 이 값을 이후 로컬 `.env`, `.streamlit/secrets.toml`, Streamlit Cloud Secrets에 `DATABASE_URL`로 등록한다.
-
-**절차 (방법 B)**: 기존 프로젝트 → **Databases → New Database** → 이름 `kgw` → 연결 문자열의 DB명만 `kgw`로 바꿔 사용.
 
 **무료 플랜 유의사항**
 
@@ -219,7 +213,7 @@ FinSight의 데이터와 섞이지 않도록 **게임 전용 데이터베이스*
 ## 7. 준비 완료 체크리스트
 
 - [ ] `git --version`, `uv --version`, `uv python list`(3.12 포함) 정상 출력
-- [ ] `ken-im/ken-game-world` 저장소 쓰기 권한 및 SSH 인증(`ssh -T git@github.com`) 확인
+- [ ] `ken-im/ken-game-world` 저장소 쓰기 권한 및 HTTPS 인증(`git ls-remote origin`) 확인
 - [ ] Neon 게임용 DB 생성, 연결 문자열 확보
 - [ ] Streamlit Community Cloud 로그인 및 저장소 접근 권한 확인
 - [ ] 테스트용 브라우저 2개(또는 시크릿 창) 준비
