@@ -1,0 +1,27 @@
+# 가상환경
+.venv/
+venv/
+env/
+
+# Python 캐시
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# 비밀 정보 (커밋 금지)
+.env
+.streamlit/secrets.toml
+users.local.csv
+
+# 로그
+logs/
+
+# 참고 자료 (로컬 전용)
+ref/
+
+# OS / 에디터
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
