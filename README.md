@@ -45,6 +45,69 @@ uv run pytest                                                     # 테스트 (�
 
 계정 관리: `uv run python -m scripts.manage_user disable|enable|reset-password <아이디>`
 
+## 수정 후 배포
+
+`main`에 push하면 Streamlit Cloud가 자동으로 다시 배포한다. 진행 중인 대국은 DB에 남지만 접속이 끊길 수 있으므로, **게임 모임 시간에는 push하지 않는다.** 최초 배포는 [PLAN-architecture 6.3](docs/PLAN-architecture-20261210.md#63-streamlit-community-cloud-배포)을 따른다.
+
+### 1. 수정
+
+게임을 추가할 때는 아래 파일만 만들거나 고치면 로비에 자동으로 나타난다. DB는 바꾸지 않아도 된다.
+
+| 파일 | 할 일 |
+| --- | --- |
+| `kgw/games/<게임>/__init__.py` | 빈 파일로 만든다. |
+| `kgw/games/<게임>/rules.py` | 게임 규칙. [base.py](kgw/games/base.py)의 `GameRules`를 구현한다. |
+| `kgw/games/<게임>/view.py` | 게임 화면. `render(snapshot, my_seat, on_move)` 함수를 만든다. |
+| [kgw/games/registry.py](kgw/games/registry.py) | `GAMES`에 한 줄 추가한다. |
+| `tests/test_<게임>_rules.py` | 승패 판정 등 규칙 테스트를 만든다. |
+
+[kgw/games/omok/](kgw/games/omok/)를 본보기로 삼는다.
+
+다음을 바꿨다면 추가 작업이 필요하다.
+
+| 바꾼 것 | push 전에 할 일 |
+| --- | --- |
+| 패키지 | `uv add <패키지>`로 설치하고 `pyproject.toml`과 `uv.lock`을 함께 커밋한다. |
+| DB 테이블 추가 | `uv run python -m scripts.init_db`를 실행한다. |
+| 기존 DB 테이블의 열 | Neon SQL Editor에서 `ALTER TABLE`을 실행한다. `init_db`는 이미 있는 테이블을 바꾸지 않는다. |
+| Secrets | Streamlit Cloud 앱의 **Settings → Secrets**에서 바꾼다. |
+
+### 2. 로컬 확인
+
+```powershell
+uv run ruff check .
+uv run pytest
+uv run streamlit run streamlit_app.py
+```
+
+앱을 실행한 뒤 일반 창과 시크릿 창에서 서로 다른 계정으로 로그인해 한 판을 끝까지 둔다.
+
+> 로컬 앱도 `.env`의 **운영 DB**를 사용한다. 새 게임의 방을 열어 둔 채 나오면, 그 게임이 아직 없는 배포 앱에서 해당 계정의 로비에 오류가 난다. 시험한 방은 반드시 대국을 끝내거나 나간다.
+
+### 3. 커밋과 push
+
+```powershell
+git status                              # 비밀번호 파일이 포함되지 않았는지 확인
+git add .
+git commit -m "[Feat] 게임 추가"
+git push
+```
+
+### 4. 배포 확인
+
+1. https://share.streamlit.io 에서 앱을 열고, 우측 하단 **Manage app**의 로그에 오류가 없는지 본다.
+2. 수정한 내용이 보이지 않거나 `ImportError`가 나면 **Manage app → ⋮ → Reboot app**을 누른다.
+3. 두 계정으로 로그인해 한 판을 둔다.
+
+### 5. 문제가 생기면 되돌리기
+
+마지막 커밋을 취소하고 다시 배포한다.
+
+```powershell
+git revert --no-edit HEAD
+git push
+```
+
 ## 참고
 
 - `ref/`: 기존 FinSight 프로젝트 소스(설계·코드 패턴 참고용). `.gitignore`로 제외되어 저장소에는 포함되지 않는다.
