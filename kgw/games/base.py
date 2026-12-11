@@ -1,6 +1,7 @@
 """게임 플러그인 인터페이스. Streamlit을 import하지 않는다.
 
 V2_방 옵션(OptionSpec)과 차례 시간 제한·자동 진행 도우미 추가
+V3_무르기 지원 여부와 시간 초과 기권 여부
 """
 
 from __future__ import annotations
@@ -91,6 +92,19 @@ def initial_state_for(rules: GameRules, options: dict[str, Any] | None) -> State
     if game_options(rules) and hasattr(rules, "initial_state_with"):
         return rules.initial_state_with(normalize_options(rules, options))  # type: ignore[attr-defined]
     return rules.initial_state()
+
+
+def supports_undo(rules: GameRules) -> bool:
+    """요청과 수락으로 마지막 수를 무를 수 있는 게임인지."""
+    return bool(getattr(rules, "supports_undo", False))
+
+
+def resigns_on_timeout(rules: GameRules) -> bool:
+    """착수 시간이 지나면 그 차례를 기권으로 처리하는 게임인지.
+
+    `auto_move`가 있는 게임은 시간 초과 때 그 수로 대신 둔다.
+    """
+    return bool(getattr(rules, "timeout_resigns", False))
 
 
 def supports_elimination(rules: GameRules) -> bool:

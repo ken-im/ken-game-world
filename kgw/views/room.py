@@ -6,6 +6,7 @@
 V1_3인 이상 게임 지원: 대기 인원 표시, 누구 차례인지 표시, 빠진 플레이어 표시·기권 숨김,
 접속 끊긴 플레이어 빼기 (2인 게임 화면은 기존과 같음)
 V2_차례 시간이 지나면 자동 진행 요청
+V3_무르기 요청·수락·거절. 시간 초과 기권은 게임 규칙에 따라 timeout_move가 처리한다
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import streamlit as st
 from kgw import config
 from kgw.db.models import RoomStatus
 from kgw.errors import GameError
-from kgw.games.base import Move, out_seats, supports_elimination
+from kgw.games.base import Move, out_seats, supports_elimination, supports_undo
 from kgw.games.registry import get_rules, load_view
 from kgw.services import game_service, room_service
 from kgw.services.room_service import RoomPoll, RoomSnapshot
@@ -28,6 +29,7 @@ from kgw.views.common import auto_refresh, escape, resume_button
 
 _COMMON_REASONS = {
     game_service.REASON_RESIGN: "기권",
+    game_service.REASON_TIMEOUT: "시간 초과",
     game_service.REASON_OPPONENT_LEFT: "상대 접속 끊김",
 }
 
@@ -140,10 +142,11 @@ def _render_turn(snapshot: RoomSnapshot, my_seat: int, poll: RoomPoll) -> None:
     if supports_elimination(get_rules(snapshot.game_key)):
         _render_turn_multi(snapshot, my_seat, poll)
         return
-    if snapshot.current_seat == my_seat:
-        st.success("내 차례입니다.")
-    else:
-        st.info("상대 차례입니다.")
+    if not _render_undo(snapshot, my_seat):
+        if snapshot.current_seat == my_seat:
+            st.success("내 차례입니다.")
+        else:
+            st.info("상대 차례입니다.")
     if not poll.opponent_disconnected:
         return
     if poll.seconds_until_claim > 0:
@@ -207,6 +210,33 @@ def _render_turn_multi(snapshot: RoomSnapshot, my_seat: int, poll: RoomPoll) -> 
     )
 
 
+def _render_undo(snapshot: RoomSnapshot, my_seat: int) -> bool:
+    """무르기 요청을 그린다. 그렸으면 True이고, 그때는 차례 문구를 따로 그리지 않는다."""
+    if not supports_undo(get_rules(snapshot.game_key)):
+        return False
+    request = snapshot.state.get("undo_request")
+    if isinstance(request, dict) and request.get("seat") == my_seat:
+        st.info("무르기를 요청했습니다. 상대의 수락을 기다리고 있습니다.")
+        st.button("요청 취소", on_click=_resolve_undo, args=(snapshot.room_id, False))
+        return True
+    if isinstance(request, dict):
+        st.warning("상대가 무르기를 요청했습니다. 수락하거나 거절해 주세요.")
+        with st.container(horizontal=True):
+            st.button(
+                "수락",
+                type="primary",
+                on_click=_resolve_undo,
+                args=(snapshot.room_id, True),
+            )
+            st.button("거절", on_click=_resolve_undo, args=(snapshot.room_id, False))
+        return True
+    if snapshot.current_seat != my_seat and snapshot.move_count > 0:
+        st.info("상대 차례입니다.")
+        st.button("무르기 요청", on_click=_request_undo, args=(snapshot.room_id,))
+        return True
+    return False
+
+
 def _render_result(snapshot: RoomSnapshot, my_seat: int) -> None:
     rules = get_rules(snapshot.game_key)
     code = snapshot.result_reason or ""
@@ -267,6 +297,14 @@ def _is_out(snapshot: RoomSnapshot, seat: int) -> bool:
 
 def _make_move(room_id: int, move: Move, seen_version: int) -> None:
     session.run_action(game_service.make_move, session.user_id(), room_id, move, seen_version)
+
+
+def _request_undo(room_id: int) -> None:
+    session.run_action(game_service.request_undo, session.user_id(), room_id)
+
+
+def _resolve_undo(room_id: int, accept: bool) -> None:
+    session.run_action(game_service.resolve_undo, session.user_id(), room_id, accept)
 
 
 def _resign(room_id: int) -> None:

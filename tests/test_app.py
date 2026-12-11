@@ -41,6 +41,33 @@ def test_wrong_password_stays_on_login(app: AppTest, make_user: MakeUser) -> Non
     assert not any(b.label == "로그아웃" for b in app.button)
 
 
+def test_undo_request_is_shown_and_accepted(app: AppTest, make_user: MakeUser) -> None:
+    alice, bob = make_user("alice"), make_user("bob")
+    login(app, "alice")
+    click(app, "입장")
+    assert any(radio.label == "착수 시간 제한" for radio in app.radio)
+    click(app, "방 만들기")
+
+    active = room_service.find_active_room(alice)
+    assert active is not None
+    room_service.join_room(bob, active.room_id)
+    snapshot = room_service.get_snapshot(active.room_id)
+    assert snapshot is not None
+    game_service.make_move(alice, active.room_id, {"x": 7, "y": 7}, snapshot.version)
+    app.run()
+    assert "상대 차례입니다." in texts(app)
+    click(app, "무르기 요청")
+    assert "무르기를 요청했습니다. 상대의 수락을 기다리고 있습니다." in texts(app)
+
+    game_service.resolve_undo(bob, active.room_id, True)
+    app.run()
+    assert "내 차례입니다." in texts(app)
+    done = room_service.get_snapshot(active.room_id)
+    assert done is not None
+    assert done.move_count == 0
+    assert done.state["board"][7][7] is None
+
+
 def test_full_flow(app: AppTest, make_user: MakeUser) -> None:
     alice, bob = make_user("alice", "앨리스"), make_user("bob", "밥")
 

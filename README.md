@@ -46,6 +46,21 @@ uv run pytest                                                     # 테스트 (�
 
 계정 관리: `uv run python -m scripts.manage_user disable|enable|reset-password <아이디>`
 
+## 참가 계정
+
+로그인할 수 있는 계정이다. `ken`은 제외했다.
+
+| 아이디 | 별칭 |
+| --- | --- |
+| user1 | 준 |
+| user2 | Seo |
+| user3 | 사용자3 |
+| user5 | 사용자5 |
+| user6 | 사용자6 |
+| user7 | 사용자7 |
+| user8 | 사용자8 |
+| user9 | 사용자9 |
+
 ## 수정 후 배포
 
 `main`에 push하면 Streamlit Cloud가 자동으로 다시 배포한다. 진행 중인 대국은 DB에 남지만 접속이 끊길 수 있으므로, **게임 모임 시간에는 push하지 않는다.** 최초 배포는 [PLAN-architecture 6.3](docs/PLAN-architecture-20261210.md#63-streamlit-community-cloud-배포)을 따른다.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
@@ -7,7 +8,7 @@ import pytest
 from sqlalchemy import select, text
 
 from kgw.db.database import session_scope
-from kgw.db.models import GameMove
+from kgw.db.models import GameMove, GameRoom
 from kgw.errors import GameError
 from kgw.services import game_service, room_service
 from kgw.services.room_service import RoomSnapshot
@@ -56,6 +57,7 @@ def test_moves_are_applied_and_recorded(game: Game) -> None:
     assert snapshot.state["board"][7][7] == 0
     assert snapshot.state["board"][8][8] == 1
     assert snapshot.state["last_move"] == {"x": 8, "y": 8}
+    assert snapshot.state["last_seat"] == 1
     assert (snapshot.current_seat, snapshot.move_count) == (0, 2)
     with session_scope() as session:
         moves = session.scalars(select(GameMove).order_by(GameMove.move_no)).all()
@@ -281,7 +283,163 @@ def test_bad_options_fall_back_to_defaults(make_user: MakeUser) -> None:
     assert snapshot.state["options"] == {"time_limit": 60, "first": "random", "wall_break": True}
 
 
-def test_omok_room_has_no_timer(game: Game) -> None:
+def test_omok_timeout_waits_for_the_deadline(game: Game) -> None:
     snapshot = game.snapshot()
-    assert "turn_deadline" not in snapshot.state
-    assert game_service.timeout_move(game.alice, game.room_id) is False
+    assert snapshot.state["time_limit"] == 30
+    assert snapshot.state["turn_deadline"] is not None
+    assert game_service.timeout_move(game.bob, game.room_id) is False
+
+
+def test_omok_timeout_is_resign(game: Game) -> None:
+    _expire_turn(game.room_id)
+    assert game_service.timeout_move(game.bob, game.room_id) is True
+    snapshot = game.snapshot()
+    assert snapshot.status == "FINISHED"
+    assert (snapshot.winner_seat, snapshot.result_reason) == (1, "TIMEOUT")
+    with pytest.raises(GameError, match="진행 중인"):
+        game_service.timeout_move(game.alice, game.room_id)
+
+
+def test_omok_timeout_after_a_move_resigns_the_player_to_move(game: Game) -> None:
+    game.move(game.alice, 7, 7)
+    _expire_turn(game.room_id)
+    assert game_service.timeout_move(game.alice, game.room_id) is True
+    assert (game.snapshot().winner_seat, game.snapshot().result_reason) == (0, "TIMEOUT")
+
+
+def test_omok_time_limit_option(make_user: MakeUser) -> None:
+    alice, bob = make_user("alice"), make_user("bob")
+    room_id = room_service.create_room(alice, "omok", "한판", {"time_limit": 10})
+    waiting = room_service.get_snapshot(room_id)
+    assert waiting is not None
+    assert waiting.state == {"options": {"time_limit": 10}}
+    room_service.join_room(bob, room_id)
+    started = room_service.get_snapshot(room_id)
+    assert started is not None
+    assert started.state["time_limit"] == 10
+    assert started.current_seat == 0
+    assert 0 < started.state["turn_deadline"] - time.time() <= 10
+
+
+def test_omok_bad_time_limit_uses_default(make_user: MakeUser) -> None:
+    alice = make_user("alice")
+    room_id = room_service.create_room(alice, "omok", "", {"time_limit": 15, "x": 1})
+    snapshot = room_service.get_snapshot(room_id)
+    assert snapshot is not None
+    assert snapshot.state["options"] == {"time_limit": 30}
+
+
+def _set_turn_deadline(room_id: int, deadline: float) -> None:
+    with session_scope() as session:
+        room = session.get(GameRoom, room_id)
+        assert room is not None
+        room.state = {**room.state, "turn_deadline": deadline}
+
+
+def test_undo_removes_only_the_last_stone(game: Game) -> None:
+    game.move(game.alice, 7, 7)
+    game.move(game.bob, 8, 8)
+    game.move(game.alice, 7, 8)
+    _set_turn_deadline(game.room_id, time.time() + 5)  # 수락하면 남은 5초가 아니라 새 차례 시간
+    with pytest.raises(GameError, match="내가 둔 수"):
+        game_service.request_undo(game.bob, game.room_id)
+    game_service.request_undo(game.alice, game.room_id)
+    paused = game.snapshot()
+    assert paused.state["turn_deadline"] is None
+    assert paused.state["undo_request"]["seat"] == 0
+    with pytest.raises(GameError, match="무르기 요청"):
+        game.move(game.bob, 0, 0)
+    with pytest.raises(GameError, match="상대의 수락"):
+        game_service.resolve_undo(game.alice, game.room_id, True)
+
+    game_service.resolve_undo(game.bob, game.room_id, True)
+    snapshot = game.snapshot()
+    assert snapshot.move_count == 2
+    assert snapshot.current_seat == 0
+    assert snapshot.state["board"][7][7] == 0
+    assert snapshot.state["board"][8][8] == 1
+    assert snapshot.state["board"][8][7] is None
+    assert snapshot.state["last_move"] == {"x": 8, "y": 8}
+    assert snapshot.state["last_seat"] == 1
+    assert "undo_request" not in snapshot.state
+    left = snapshot.state["turn_deadline"] - time.time()
+    assert 20 < left <= 30
+    with session_scope() as session:
+        moves = session.scalars(select(GameMove).order_by(GameMove.move_no)).all()
+    assert [(m.move_no, m.seat, m.payload) for m in moves] == [
+        (1, 0, {"x": 7, "y": 7}),
+        (2, 1, {"x": 8, "y": 8}),
+    ]
+    game.move(game.alice, 7, 8)
+    assert game.snapshot().state["board"][8][7] == 0
+
+
+def test_undo_of_the_first_move_clears_the_board(game: Game) -> None:
+    game.move(game.alice, 3, 4)
+    game_service.request_undo(game.alice, game.room_id)
+    version = game.snapshot().version
+    game_service.request_undo(game.alice, game.room_id)
+    assert game.snapshot().version == version  # 같은 요청은 한 번만
+    game_service.resolve_undo(game.bob, game.room_id, True)
+    snapshot = game.snapshot()
+    assert snapshot.move_count == 0
+    assert snapshot.current_seat == 0
+    assert snapshot.state["board"][4][3] is None
+    assert snapshot.state["last_move"] is None
+    with pytest.raises(GameError, match="무르기 요청이 없습니다"):
+        game_service.resolve_undo(game.bob, game.room_id, True)
+
+
+def test_undo_reject_keeps_the_stone_and_remaining_time(game: Game) -> None:
+    game.move(game.alice, 7, 7)
+    deadline = time.time() + 5
+    _set_turn_deadline(game.room_id, deadline)
+    game_service.request_undo(game.alice, game.room_id)
+    paused = game.snapshot()
+    assert paused.state["turn_deadline"] is None
+    assert 0 < paused.state["undo_request"]["remaining"] <= 6
+    game_service.resolve_undo(game.bob, game.room_id, False)
+    after = game.snapshot()
+    assert "undo_request" not in after.state
+    assert after.state["board"][7][7] == 0
+    assert after.current_seat == 1
+    assert abs(after.state["turn_deadline"] - deadline) < 3
+    assert after.state["turn_deadline"] < time.time() + 15
+
+
+def test_undo_can_be_cancelled_by_the_requester(game: Game) -> None:
+    game.move(game.alice, 1, 1)
+    game_service.request_undo(game.alice, game.room_id)
+    game_service.resolve_undo(game.alice, game.room_id, False)
+    snapshot = game.snapshot()
+    assert "undo_request" not in snapshot.state
+    assert snapshot.current_seat == 1
+    game.move(game.bob, 2, 2)
+    assert game.snapshot().state["board"][2][2] == 1
+
+
+def test_undo_without_a_move_is_refused(game: Game) -> None:
+    with pytest.raises(GameError, match="무를 수가 없습니다"):
+        game_service.request_undo(game.alice, game.room_id)
+    with pytest.raises(GameError, match="참가자"):
+        game_service.request_undo(game.carol, game.room_id)
+
+
+def test_undo_is_refused_when_the_game_is_over(game: Game) -> None:
+    game.move(game.alice, 0, 0)
+    game_service.resign(game.bob, game.room_id)
+    with pytest.raises(GameError, match="진행 중인"):
+        game_service.request_undo(game.alice, game.room_id)
+
+
+def test_undo_request_does_not_stop_an_already_expired_turn(game: Game) -> None:
+    game.move(game.alice, 7, 7)
+    _expire_turn(game.room_id)
+    with pytest.raises(GameError, match="이미 지났"):
+        game_service.request_undo(game.alice, game.room_id)
+    assert game_service.timeout_move(game.bob, game.room_id) is True
+
+
+def test_wallgo_does_not_support_undo(trio: ThreePlayerGame) -> None:
+    with pytest.raises(GameError, match="지원하지"):
+        game_service.request_undo(trio.alice, trio.room_id)

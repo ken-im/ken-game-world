@@ -131,3 +131,13 @@ def test_original_state_is_not_changed() -> None:
     assert state == before
     assert result.state["board"][7][7] == BLACK
     assert result.state["last_move"] == {"x": 7, "y": 7}
+    assert result.state["last_seat"] == BLACK
+
+
+def test_time_limit_option_is_stored() -> None:
+    state = rules.initial_state_with({"time_limit": 10})
+    assert state["time_limit"] == 10
+    assert state["options"] == {"time_limit": 10}
+    assert state["turn_deadline"] is None
+    assert state["last_move"] is None
+    assert state["board"][0][0] is None
