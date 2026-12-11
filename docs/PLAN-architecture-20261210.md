@@ -3,6 +3,8 @@
 > 본 문서는 [PRD-init-20261210](./PRD-init-20261210.md) **해야하는 작업 2**에 대한 산출물이다.
 > 프로젝트명, 디렉토리 구조, 아키텍처, 기술 사항, GitHub 저장소 배포 절차를 정의한다.
 >
+> **구현하면서 달라진 점**은 [PLAN-game-20261211 3장](./PLAN-game-20261211.md#3-아키텍처-문서에서-달라지는-점)에 정리했다. 두 문서가 다르면 PLAN-game을 따른다.
+>
 > - 관련 문서: [GUIDE-setup-20261210](./GUIDE-setup-20261210.md) (사전 준비), [PRD-game-20261210](./PRD-game-20261210.md) (요구사항)
 
 ---
@@ -114,7 +116,6 @@ ken-game-world/                     # 저장소 루트
 ├── .python-version                 # 3.12
 ├── pyproject.toml
 ├── uv.lock
-├── requirements.txt                # Streamlit Cloud 배포용 (uv export로 생성)
 └── README.md
 ```
 
@@ -462,13 +463,7 @@ git push origin main
 
 ### 6.3. Streamlit Community Cloud 배포
 
-1. 배포용 `requirements.txt` 생성 (이번 프로젝트는 배치 작업이 없어 전체 의존성이 곧 앱 의존성이다)
-
-   ```powershell
-   uv export --no-hashes --no-dev -o requirements.txt
-   ```
-
-   > Streamlit Cloud는 저장소에서 의존성 파일을 정해진 우선순위로 하나만 읽는다. `uv.lock`과 `requirements.txt`가 함께 있을 때 어느 쪽을 읽는지 배포 로그에서 확인한다.
+1. `uv.lock`이 저장소에 커밋되어 있는지 확인한다. Streamlit Cloud는 `uv.lock`을 먼저 찾아 사용하므로 `requirements.txt`는 만들지 않는다.
 
 2. https://share.streamlit.io → **Create app** → **Deploy a public app from GitHub**
 3. 입력값
@@ -522,5 +517,5 @@ git push origin main
 | M2 | `games/base.py`, 오목 규칙 + pytest | 승리/금지 착수 테스트 통과 |
 | M3 | 로비, 방 생성/입장, 대기실, 폴링 | 두 브라우저에서 같은 방 입장 |
 | M4 | 착수 트랜잭션, 보드 렌더링, 승패/기권 | 6.4 Smoke Test 1~6 통과 |
-| M5 | `requirements.txt`, Streamlit Cloud 배포 | 배포 URL에서 6.4 전체 통과 |
-| 이후 | 접속 끊김 처리, 재대국, 관리자 화면, 디자인 보완, 두 번째 게임 | [PRD-game 6장](./PRD-game-20261210.md#6-로드맵) |
+| M5 | Streamlit Cloud 배포 | 배포 URL에서 6.4 전체 통과 |
+| 이후 | 관리자 화면, 디자인 보완, 두 번째 게임 | [PRD-game 6장](./PRD-game-20261210.md#6-로드맵) |
