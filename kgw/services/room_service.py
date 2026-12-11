@@ -2,14 +2,18 @@
 
 잠금 순서는 항상 사용자(app_user) → 방(game_room)이다. 사용자가 여럿이면 user_id가
 작은 쪽부터 잠근다. 방이 바뀔 때마다 version을 1 올려 상대 화면이 변화를 알아채게 한다.
+
+V1_RoomPoll에 플레이어별 응답 없는 시간(away_seconds) 추가 (3인 이상 게임의 접속 끊김 처리용)
+V2_방 옵션(시간 제한·선 추첨 등) 저장과 재대국 때 이어받기, 차례 마감 시각 기록
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from collections import Counter
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from sqlalchemy import ColumnElement, case, func, or_, select, update
@@ -19,7 +23,7 @@ from kgw import config
 from kgw.db.database import session_scope
 from kgw.db.models import ACTIVE_STATUSES, AppUser, GameMove, GameRoom, RoomPlayer, RoomStatus
 from kgw.errors import GameError
-from kgw.games.base import State
+from kgw.games.base import State, initial_state_for, normalize_options
 from kgw.games.registry import get_rules
 
 logger = logging.getLogger(__name__)
@@ -37,6 +41,7 @@ class RoomSummary:
     status: str
     host_nickname: str
     created_at: datetime
+    options: dict[str, object] = field(default_factory=dict)  # 방 옵션 (없으면 빈 dict)
 
 
 @dataclass(frozen=True)
@@ -75,6 +80,7 @@ class RoomPoll:
     version: int
     opponent_away_seconds: float  # 상대가 마지막으로 응답한 뒤 지난 시간 (상대가 없으면 0)
     my_present_seconds: float  # 내가 끊기지 않고 접속해 있는 시간
+    away_seconds: dict[int, float] = field(default_factory=dict)  # user_id별 마지막 응답 뒤 시간
 
     @property
     def opponent_disconnected(self) -> bool:
@@ -174,7 +180,10 @@ def poll(room_id: int, user_id: int, record_presence: bool) -> RoomPoll:
 # --- 방 만들기 / 입장 / 나가기 ----------------------------------------------------------
 
 
-def create_room(user_id: int, game_key: str, title: str) -> int:
+def create_room(
+    user_id: int, game_key: str, title: str, options: dict[str, object] | None = None
+) -> int:
+    """방을 만든다. `options`는 게임이 제공하는 방 옵션 (시작할 때 게임 상태로 넘긴다)."""
     with session_scope() as session:
         user = lock_users(session, [user_id])[0]
         _ensure_no_active_room(session, user_id)
@@ -184,7 +193,7 @@ def create_room(user_id: int, game_key: str, title: str) -> int:
             title=title.strip()[: config.ROOM_TITLE_MAX_LENGTH] or f"{nickname}의 방",
             status=RoomStatus.WAITING,
             created_by=user_id,
-            state={},
+            state={"options": normalize_options(get_rules(game_key), options)},
         )
         session.add(room)
         session.flush()
@@ -284,7 +293,12 @@ def _create_rematch_room(
     """좌석을 한 칸씩 돌려 새 방을 만든다 (2인이면 흑백 교대)."""
     ordered = list(players)
     rotated = ordered[1:] + ordered[:1]
-    room = GameRoom(game_key=old_room.game_key, title=old_room.title, created_by=rotated[0].user_id)
+    room = GameRoom(
+        game_key=old_room.game_key,
+        title=old_room.title,
+        created_by=rotated[0].user_id,
+        state={"options": (old_room.state or {}).get("options")},
+    )
     _start(room)
     session.add(room)
     session.flush()
@@ -360,6 +374,7 @@ def read_poll(session: Session, room_id: int, user_id: int) -> RoomPoll:
         my_present_seconds=next(
             (float(present or 0) for _, uid, _, present in rows if uid == user_id), 0.0
         ),
+        away_seconds={uid: float(away or 0) for _, uid, away, _ in rows},
     )
 
 
@@ -380,8 +395,15 @@ def _is_host() -> ColumnElement[bool]:
 
 
 def _summary(room: GameRoom, host_nickname: str) -> RoomSummary:
+    options = (room.state or {}).get("options") or {}
     return RoomSummary(
-        room.room_id, room.game_key, room.title, room.status, host_nickname, room.created_at
+        room.room_id,
+        room.game_key,
+        room.title,
+        room.status,
+        host_nickname,
+        room.created_at,
+        dict(options),
     )
 
 
@@ -411,7 +433,18 @@ def _ensure_no_active_room(session: Session, user_id: int) -> None:
 
 
 def _start(room: GameRoom) -> None:
+    options = (room.state or {}).get("options")
+    state = initial_state_for(get_rules(room.game_key), options)
     room.status = RoomStatus.PLAYING
-    room.state = get_rules(room.game_key).initial_state()
-    room.current_seat = 0
+    room.current_seat = state.get("first_seat", 0)
+    room.state = stamp_deadline(state, room.current_seat)
     room.started_at = func.now()
+
+
+def stamp_deadline(state: State, current_seat: int | None) -> State:
+    """시간 제한이 있는 게임이면 지금 차례의 마감 시각(epoch 초)을 적은 새 상태를 반환한다."""
+    limit = state.get("time_limit") or 0
+    if not limit:
+        return state
+    deadline = time.time() + limit if current_seat is not None else None
+    return {**state, "turn_deadline": deadline}

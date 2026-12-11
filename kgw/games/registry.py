@@ -1,6 +1,8 @@
 """게임 목록. 게임을 추가할 때는 `GAMES`에 한 줄을 넣는다.
 
 화면(view)은 Streamlit에 의존하므로 필요할 때만 import한다.
+
+V1_벽바둑 Ⅱ 2·3·4인전 추가
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from types import ModuleType
 
 from kgw.games.base import GameRules
 from kgw.games.omok.rules import OmokRules
+from kgw.games.wallgo.rules import WallGoRules
 
 
 @dataclass(frozen=True)
@@ -21,6 +24,10 @@ class GameEntry:
 
 GAMES: dict[str, GameEntry] = {
     "omok": GameEntry(rules=OmokRules(), view_module="kgw.games.omok.view"),
+    **{
+        f"wallgo{n}": GameEntry(rules=WallGoRules(n), view_module="kgw.games.wallgo.view")
+        for n in (2, 3, 4)
+    },
 }
 
 

@@ -1,4 +1,7 @@
-"""게임 플러그인 인터페이스. Streamlit을 import하지 않는다."""
+"""게임 플러그인 인터페이스. Streamlit을 import하지 않는다.
+
+V2_방 옵션(OptionSpec)과 차례 시간 제한·자동 진행 도우미 추가
+"""
 
 from __future__ import annotations
 
@@ -40,3 +43,63 @@ class GameRules(Protocol):
     def describe_reason(self, reason: str) -> str:
         """게임 고유의 종료 사유를 화면 문구로 바꾼다."""
         ...
+
+
+class EliminationRules(GameRules, Protocol):
+    """3인 이상 게임. 기권하거나 접속이 끊긴 플레이어만 빠지고 나머지끼리 계속한다.
+
+    V1_3인 이상 게임용 탈락 인터페이스 추가 (벽바둑 Ⅱ 3·4인전)
+    """
+
+    def eliminate(self, state: State, seat: int, current_seat: int | None) -> MoveResult:
+        """`seat`을 게임에서 뺀 새 상태와 다음 차례를 반환한다. 한 명만 남으면 끝낸다."""
+        ...
+
+    def out_seats(self, state: State) -> list[int]:
+        """빠진 좌석들 (빠진 순서대로)."""
+        ...
+
+
+@dataclass(frozen=True)
+class OptionSpec:
+    """방을 만들 때 고르는 옵션 하나. choices는 (값, 화면 문구) 목록."""
+
+    key: str
+    label: str
+    choices: tuple[tuple[Any, str], ...]
+    default: Any
+
+
+def game_options(rules: GameRules) -> tuple[OptionSpec, ...]:
+    """게임이 제공하는 방 옵션. 없으면 빈 튜플."""
+    return tuple(getattr(rules, "options", ()))
+
+
+def normalize_options(rules: GameRules, options: dict[str, Any] | None) -> dict[str, Any]:
+    """허용된 값만 남기고, 빠지거나 잘못된 값은 기본값으로 채운다."""
+    given = options or {}
+    result = {}
+    for spec in game_options(rules):
+        allowed = [value for value, _ in spec.choices]
+        value = given.get(spec.key, spec.default)
+        result[spec.key] = value if value in allowed else spec.default
+    return result
+
+
+def initial_state_for(rules: GameRules, options: dict[str, Any] | None) -> State:
+    """옵션을 받는 게임이면 옵션을 넣어 시작 상태를 만든다."""
+    if game_options(rules) and hasattr(rules, "initial_state_with"):
+        return rules.initial_state_with(normalize_options(rules, options))  # type: ignore[attr-defined]
+    return rules.initial_state()
+
+
+def supports_elimination(rules: GameRules) -> bool:
+    """3인 이상이고 탈락을 지원하는 게임인지. 2인 게임은 기존대로 상대가 이긴다."""
+    return rules.max_players > 2 and hasattr(rules, "eliminate") and hasattr(rules, "out_seats")
+
+
+def out_seats(rules: GameRules, state: State) -> list[int]:
+    """빠진 좌석들. 탈락이 없는 게임이면 빈 목록."""
+    if not supports_elimination(rules):
+        return []
+    return list(rules.out_seats(state))  # type: ignore[attr-defined]

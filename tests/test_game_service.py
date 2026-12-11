@@ -166,3 +166,122 @@ def test_claim_win_by_absent_player_is_refused(game: Game) -> None:
     game.pass_time(game.bob, "present_since", 310)
     with pytest.raises(GameError):
         game_service.claim_win(game.alice, game.room_id)
+
+
+# --- 3인 이상 게임 (벽바둑 Ⅱ 3인전): 빠진 사람만 빼고 계속한다 --------------------------------
+
+
+class ThreePlayerGame(Game):
+    """앨리스(0)·밥(1)·캐럴(2)의 벽바둑 Ⅱ 3인전."""
+
+    def __init__(self, make_user: MakeUser) -> None:
+        self.alice, self.bob = make_user("alice"), make_user("bob")
+        self.carol = make_user("carol")
+        options = {"first": "host", "time_limit": 0, "wall_break": True}
+        self.room_id = room_service.create_room(self.alice, "wallgo3", "", options)
+        room_service.join_room(self.bob, self.room_id)
+        room_service.join_room(self.carol, self.room_id)
+
+    def place(self, user_id: int, x: int, y: int) -> None:
+        game_service.make_move(
+            user_id, self.room_id, {"type": "place", "x": x, "y": y}, self.snapshot().version
+        )
+
+
+@pytest.fixture
+def trio(make_user: MakeUser) -> ThreePlayerGame:
+    return ThreePlayerGame(make_user)
+
+
+def test_three_player_game_starts_when_full(trio: ThreePlayerGame) -> None:
+    snapshot = trio.snapshot()
+    assert snapshot.status == "PLAYING"
+    assert snapshot.current_seat == 0
+    trio.place(trio.alice, 0, 0)
+    assert trio.snapshot().current_seat == 1
+
+
+def test_three_player_resign_removes_only_that_player(trio: ThreePlayerGame) -> None:
+    trio.place(trio.alice, 0, 0)
+    game_service.resign(trio.bob, trio.room_id)
+    snapshot = trio.snapshot()
+    assert snapshot.status == "PLAYING"
+    assert snapshot.state["out"] == [1]
+    assert snapshot.current_seat == 2
+    with pytest.raises(GameError, match="이미 빠진"):
+        game_service.resign(trio.bob, trio.room_id)
+
+    game_service.resign(trio.carol, trio.room_id)
+    snapshot = trio.snapshot()
+    assert snapshot.status == "FINISHED"
+    assert snapshot.winner_seat == 0
+    assert snapshot.result_reason == "LAST_PLAYER"
+    assert [r["seat"] for r in snapshot.state["ranking"]] == [0, 2, 1]
+
+
+def test_three_player_claim_removes_disconnected_player(trio: ThreePlayerGame) -> None:
+    with pytest.raises(GameError, match="아직"):
+        game_service.claim_win(trio.alice, trio.room_id)
+    trio.pass_time(trio.alice, "present_since", 310)
+    trio.pass_time(trio.carol, "last_seen_at", 310)
+    game_service.claim_win(trio.alice, trio.room_id)
+    snapshot = trio.snapshot()
+    assert snapshot.status == "PLAYING"
+    assert snapshot.state["out"] == [2]
+    assert [p["seat"] for p in snapshot.state["pieces"]] == []
+
+
+def test_two_player_resign_is_unchanged(game: Game) -> None:
+    game_service.resign(game.alice, game.room_id)
+    assert game.snapshot().winner_seat == 1
+
+
+# --- 방 옵션과 시간 제한 (벽바둑 Ⅱ) ---------------------------------------------------------
+
+
+def _expire_turn(room_id: int) -> None:
+    with session_scope() as session:
+        session.execute(
+            text(
+                "UPDATE game_room SET state = jsonb_set(state, '{turn_deadline}', '1') "
+                "WHERE room_id = :r"
+            ),
+            {"r": room_id},
+        )
+
+
+def test_room_options_are_kept_and_timeout_auto_moves(make_user: MakeUser) -> None:
+    alice, bob = make_user("alice"), make_user("bob")
+    options = {"time_limit": 30, "first": "host", "wall_break": False}
+    room_id = room_service.create_room(alice, "wallgo2", "", options)
+    room_service.join_room(bob, room_id)
+    snapshot = room_service.get_snapshot(room_id)
+    assert snapshot is not None
+    assert snapshot.state["options"] == options
+    assert snapshot.state["wall_break"] is False
+    assert snapshot.state["turn_deadline"] is not None
+    assert game_service.timeout_move(bob, room_id) is False  # 아직 시간이 남았다
+
+    _expire_turn(room_id)
+    assert game_service.timeout_move(bob, room_id) is True
+    after = room_service.get_snapshot(room_id)
+    assert after is not None
+    assert after.move_count == 1
+    assert after.current_seat == 1
+    assert after.state["last"]["auto"] is True
+    assert after.state["turn_deadline"] > snapshot.state["turn_deadline"] - 1
+    assert game_service.timeout_move(bob, room_id) is False  # 같은 마감은 한 번만
+
+
+def test_bad_options_fall_back_to_defaults(make_user: MakeUser) -> None:
+    alice = make_user("alice")
+    room_id = room_service.create_room(alice, "wallgo2", "", {"time_limit": 999, "x": 1})
+    snapshot = room_service.get_snapshot(room_id)
+    assert snapshot is not None
+    assert snapshot.state["options"] == {"time_limit": 60, "first": "random", "wall_break": True}
+
+
+def test_omok_room_has_no_timer(game: Game) -> None:
+    snapshot = game.snapshot()
+    assert "turn_deadline" not in snapshot.state
+    assert game_service.timeout_move(game.alice, game.room_id) is False
