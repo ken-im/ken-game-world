@@ -1,6 +1,7 @@
 """로비: 게임 선택, 방 목록, 방 만들기, 내 방.
 
 V1_방 만들기에 게임별 옵션 선택 추가 (벽바둑 Ⅱ: 시간 제한·선 플레이어·벽 부수기)
+V2_게임 선택은 오목·벽바둑 Ⅱ. 벽바둑은 방을 만들 때 2·3·4인을 고른다.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import streamlit as st
 from kgw import config
 from kgw.db.models import RoomStatus
 from kgw.games.base import game_options
-from kgw.games.registry import GAMES, get_rules
+from kgw.games.registry import LOBBY, LobbyChoice, get_rules, lobby_choice
 from kgw.services import room_service
 from kgw.services.room_service import RoomSummary
 from kgw.views import polling, session
@@ -39,15 +40,16 @@ def _render_lobby(interval: int | None) -> None:
     if my_room is not None:
         _render_my_room(my_room)
 
-    game_key = st.radio(
+    selected = st.radio(
         "게임 선택",
-        options=list(GAMES),
-        format_func=lambda key: get_rules(key).display_name,
+        options=[choice.key for choice in LOBBY],
+        format_func=lambda key: lobby_choice(key).label,
         horizontal=True,
         on_change=session.touch,
     )
-    _render_create_form(game_key)
-    _render_room_list(game_key, interval)
+    choice = lobby_choice(selected)
+    _render_create_form(choice)
+    _render_room_list(choice, interval)
 
 
 def _render_my_room(room: RoomSummary) -> None:
@@ -58,15 +60,27 @@ def _render_my_room(room: RoomSummary) -> None:
         st.button("이어서 하기", type="primary", on_click=session.enter_room, args=(room.room_id,))
 
 
-def _render_create_form(game_key: str) -> None:
+def _render_create_form(choice: LobbyChoice) -> None:
+    rules = get_rules(choice.game_keys[0])
+    player_counts = _player_counts(choice)
     with st.form("create_room_form", clear_on_submit=True):
         title = st.text_input(
             "방 제목",
             placeholder=f"{session.nickname()}의 방",
             max_chars=config.ROOM_TITLE_MAX_LENGTH,
         )
+        players = None
+        if player_counts is not None:
+            players = st.radio(
+                "인원",
+                options=player_counts,
+                index=0,
+                format_func=lambda count: f"{count}인",
+                horizontal=True,
+                key=f"option_{choice.key}_players",
+            )
         options = {}
-        for spec in game_options(get_rules(game_key)):
+        for spec in game_options(rules):
             labels = dict(spec.choices)
             options[spec.key] = st.radio(
                 spec.label,
@@ -74,10 +88,11 @@ def _render_create_form(game_key: str) -> None:
                 index=[value for value, _ in spec.choices].index(spec.default),
                 format_func=lambda value, labels=labels: labels[value],
                 horizontal=True,
-                key=f"option_{game_key}_{spec.key}",
+                key=f"option_{choice.key}_{spec.key}",
             )
         submitted = st.form_submit_button("방 만들기", type="primary")
     if submitted:
+        game_key = _game_key_for(choice, players)
         room_id = session.run_action(
             room_service.create_room, session.user_id(), game_key, title, options
         )
@@ -86,20 +101,33 @@ def _render_create_form(game_key: str) -> None:
         st.rerun()
 
 
-def _render_room_list(game_key: str, interval: int | None) -> None:
+def _player_counts(choice: LobbyChoice) -> tuple[int, ...] | None:
+    """인원마다 규칙이 다른 게임이면 고를 수 있는 인원. 오목처럼 하나면 None."""
+    if len(choice.game_keys) == 1:
+        return None
+    return tuple(get_rules(key).max_players for key in choice.game_keys)
+
+
+def _game_key_for(choice: LobbyChoice, players: int | None) -> str:
+    if players is None:
+        return choice.game_keys[0]
+    return next(key for key in choice.game_keys if get_rules(key).max_players == players)
+
+
+def _render_room_list(choice: LobbyChoice, interval: int | None) -> None:
     st.subheader("대기 중인 방")
     if interval is None:
         resume_button()
     else:
         st.button("새로고침", on_click=session.touch)
 
-    rooms = room_service.list_waiting_rooms(game_key)
+    rooms = room_service.list_waiting_rooms_for(choice.game_keys)
     if not rooms:
         st.caption("대기 중인 방이 없습니다. 방을 만들어 보세요.")
     for room in rooms:
         info, action = st.columns([5, 1], vertical_alignment="center")
         info.markdown(
-            f"**{escape(room.title)}** · 방장 {escape(room.host_nickname)} · "
+            f"**{_room_title(choice, room)}** · 방장 {escape(room.host_nickname)} · "
             f"{_time_text(room.created_at)}{_options_text(room)}"
         )
         action.button(
@@ -114,6 +142,14 @@ def _render_room_list(game_key: str, interval: int | None) -> None:
 def _join(room_id: int) -> None:
     if session.run_action(room_service.join_room, session.user_id(), room_id) is not None:
         session.enter_room(room_id)
+
+
+def _room_title(choice: LobbyChoice, room: RoomSummary) -> str:
+    """인원마다 다른 방은 '벽바둑 Ⅱ (3인) · 제목'처럼 구분해 보여 준다."""
+    title = escape(room.title)
+    if len(choice.game_keys) == 1:
+        return title
+    return f"{get_rules(room.game_key).display_name} · {title}"
 
 
 def _options_text(room: RoomSummary) -> str:

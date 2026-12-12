@@ -68,6 +68,27 @@ def test_undo_request_is_shown_and_accepted(app: AppTest, make_user: MakeUser) -
     assert done.state["board"][7][7] is None
 
 
+def test_wallgo_player_count_is_chosen_when_creating_a_room(
+    app: AppTest, make_user: MakeUser
+) -> None:
+    alice = make_user("alice")
+    login(app, "alice")
+    click(app, "입장")
+    game = next(radio for radio in app.radio if radio.label == "게임 선택")
+    assert list(game.options) == ["오목", "벽바둑 Ⅱ"]
+    game.set_value("벽바둑 Ⅱ").run()
+
+    players = next(radio for radio in app.radio if radio.label == "인원")
+    assert list(players.options) == ["2인", "3인", "4인"]
+    players.set_value(3)
+    click(app, "방 만들기")
+    assert "다른 플레이어를 기다리고 있습니다 (1/3명). 모두 들어오면 시작합니다." in texts(app)
+
+    active = room_service.find_active_room(alice)
+    assert active is not None
+    assert active.game_key == "wallgo3"
+
+
 def test_full_flow(app: AppTest, make_user: MakeUser) -> None:
     alice, bob = make_user("alice", "앨리스"), make_user("bob", "밥")
 

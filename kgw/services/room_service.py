@@ -97,13 +97,20 @@ class RoomPoll:
 
 def list_waiting_rooms(game_key: str) -> list[RoomSummary]:
     """입장할 수 있는 방 목록. 방장이 접속해 있지 않은 방은 제외한다."""
+    return list_waiting_rooms_for((game_key,))
+
+
+def list_waiting_rooms_for(game_keys: tuple[str, ...]) -> list[RoomSummary]:
+    """여러 종류의 대기 방을 한 목록으로 돌려준다. 최신 방이 앞에 온다."""
+    if not game_keys:
+        return []
     with session_scope() as session:
         rows = session.execute(
             select(GameRoom, RoomPlayer.nickname)
             .join(RoomPlayer, _is_host())
             .where(
                 GameRoom.status == RoomStatus.WAITING,
-                GameRoom.game_key == game_key,
+                GameRoom.game_key.in_(game_keys),
                 RoomPlayer.last_seen_at > _seconds_ago(config.PRESENCE_TIMEOUT_SECONDS),
             )
             .order_by(GameRoom.room_id.desc())
