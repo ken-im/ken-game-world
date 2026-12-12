@@ -24,6 +24,13 @@
 - 방 옵션: 차례 시간(없음/30/60/90초, 초과 시 자동으로 둠), 선 플레이어(추첨/방장), 벽 부수기
 - 3·4인전은 기권하거나 접속이 끊긴 사람만 빠지고 나머지가 계속한다
 
+### HIT/STAY
+
+- 2~6인. 칩 30개로 시작해, 주사위로 정한 한계 숫자(5~12)를 넘지 않으면서 카드 합이 가장 큰 사람이 팟을 가져간다
+- 라운드마다 카드 3장을 받고, 1장을 모두 동시에 공개한 뒤 1차 베팅 → HIT/STAY → 2차 베팅 → 결과 순서로 진행한다
+- 칩을 모두 잃으면 탈락하고, 마지막 1인이 우승한다
+- 방 옵션: 차례 시간(없음/30/60/90초, 초과 시 자동 진행), 덱(기본 / -1 카드 1장을 -3 카드로)
+
 ## 참가 계정
 
 | 아이디 | 별칭 |
@@ -61,7 +68,7 @@ uv run streamlit run streamlit_app.py
 | DB | Neon (PostgreSQL), SQLAlchemy, psycopg |
 | 배포 | Streamlit Community Cloud. `main`에 push하면 다시 배포된다 |
 
-게임을 추가할 때는 `kgw/games/<게임>/`에 규칙(`rules.py`)과 화면(`view.py`)을 만들고 [registry.py](kgw/games/registry.py)의 `GAMES`에 넣는다. 본보기는 [오목](kgw/games/omok/)이다. DB 테이블은 게임을 늘릴 때 바꾸지 않는다.
+게임을 추가할 때는 `kgw/games/<게임>/`에 규칙(`rules.py`)과 화면(`view.py`)을 만들고 [registry.py](kgw/games/registry.py)의 `GAMES`에 넣는다. 본보기는 [오목](kgw/games/omok/)이다. DB 테이블은 게임을 늘릴 때 바꾸지 않는다. 모두가 함께 고르는 단계가 있는 게임은 규칙에 `simultaneous_seats`를, 숨긴 정보가 있는 게임은 화면에 보낼 상태만 고르는 함수를 둔다([HIT/STAY](kgw/games/hitstay/) 참고). 게임 이미지는 `static/`에 두면 `app/static/...` 주소로 내려간다.
 
 패키지를 더하면 `uv add`로 `pyproject.toml`과 `uv.lock`을 함께 커밋한다. 새 테이블은 `uv run python -m scripts.init_db`, 기존 테이블의 열은 Neon에서 `ALTER TABLE`한다. `init_db`는 이미 있는 테이블을 고치지 않는다.
 
@@ -76,3 +83,4 @@ uv run streamlit run streamlit_app.py
 | 2026-12-11 | 오목 |
 | 2026-12-11 | 벽바둑 Ⅱ (2·3·4인) |
 | 2026-12-12 | 오목 무르기, 착수 시간 제한 |
+| 2026-12-12 | HIT/STAY (2~6인), 동시 행동 차례 |

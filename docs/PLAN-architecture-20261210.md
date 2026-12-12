@@ -250,6 +250,17 @@ GAMES = {
 
 - 게임 상태(`state`)와 착수 내용(`move`)은 **게임마다 형식이 다르므로 JSONB**로 저장한다. 따라서 게임을 추가해도 DB 스키마를 바꿀 필요가 없다.
 - 공통 흐름(차례 확인, 잠금, 버전 증가, 이력 저장)은 `game_service`가 처리하고, 게임별 차이는 `rules`/`view`에만 둔다.
+- 규칙 객체는 필요한 경우 선택 훅을 더 가진다. 공통 코드는 `hasattr`로 확인하고, 없으면 기본 동작을 한다(`kgw/games/base.py`의 도우미 함수).
+
+| 선택 훅 | 용도 | 처음 쓴 게임 |
+| --- | --- | --- |
+| `options`, `initial_state_with` | 방 만들기 옵션 | 벽바둑 Ⅱ |
+| `auto_move`, `eliminate`, `out_seats` | 시간 초과 자동 진행, 다인전 중도 탈락 | 벽바둑 Ⅱ |
+| `simultaneous_seats(state)` | 모두 함께 고르는 단계에서 아직 고르지 않은 좌석. 이 값이 있으면 `current_seat`는 `None`이고, 차례·버전 검사 없이 해당 좌석의 수를 받는다. 시간 초과 시 남은 좌석을 모두 자동 진행하며, 단계가 이어지는 동안 마감 시각은 그대로 둔다 | HIT/STAY |
+| `progress_text(state)` | 플레이어 줄의 진행 표시(기본은 "N수") | HIT/STAY |
+
+- 숨긴 정보(다른 사람의 카드, 덱)는 `view`가 좌석별로 걸러 낸 상태만 브라우저에 보낸다. DB의 `state`에는 전체가 저장된다.
+- 게임 이미지는 `static/`에 두고 `enableStaticServing`으로 `app/static/...` 주소에서 내려받는다.
 
 ### 4.5. 오목 보드 렌더링
 

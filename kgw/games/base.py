@@ -2,6 +2,7 @@
 
 V2_방 옵션(OptionSpec)과 차례 시간 제한·자동 진행 도우미 추가
 V3_무르기 지원 여부와 시간 초과 기권 여부
+V4_동시 행동(여러 좌석이 한꺼번에 고르는 단계)과 진행 문구 (HIT/STAY)
 """
 
 from __future__ import annotations
@@ -117,3 +118,28 @@ def out_seats(rules: GameRules, state: State) -> list[int]:
     if not supports_elimination(rules):
         return []
     return list(rules.out_seats(state))  # type: ignore[attr-defined]
+
+
+def simultaneous_seats(rules: GameRules, state: State) -> list[int]:
+    """모두 한꺼번에 고르는 단계에서 아직 고르지 않은 좌석들. 그런 단계가 아니면 빈 목록.
+
+    이 단계에서는 차례 좌석(`current_seat`)이 없고, 목록의 좌석 누구나 둘 수 있다.
+    """
+    if not hasattr(rules, "simultaneous_seats"):
+        return []
+    return list(rules.simultaneous_seats(state))  # type: ignore[attr-defined]
+
+
+def first_turn(rules: GameRules, state: State) -> int | None:
+    """시작할 때의 차례 좌석. 동시 행동으로 시작하는 게임이면 None."""
+    if simultaneous_seats(rules, state):
+        return None
+    first = state.get("first_seat", 0)
+    return first if type(first) is int else 0
+
+
+def progress_text(rules: GameRules, state: State, move_count: int) -> str:
+    """방 위쪽에 보이는 진행 정도. 게임이 정하지 않으면 'N수'."""
+    if hasattr(rules, "progress_text"):
+        return str(rules.progress_text(state))  # type: ignore[attr-defined]
+    return f"{move_count}수"

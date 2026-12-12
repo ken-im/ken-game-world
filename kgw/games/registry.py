@@ -4,6 +4,7 @@
 
 V1_벽바둑 Ⅱ 2·3·4인전 추가
 V2_로비 선택은 오목·벽바둑 Ⅱ. 인원수는 방을 만들 때 고르고 실제 규칙은 wallgo2·3·4를 쓴다.
+V3_HIT/STAY 2~6인 추가 (hitstay2~6)
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from importlib import import_module
 from types import ModuleType
 
 from kgw.games.base import GameRules
+from kgw.games.hitstay.rules import HitStayRules
 from kgw.games.omok.rules import OmokRules
 from kgw.games.wallgo.rules import WallGoRules
 
@@ -38,11 +40,16 @@ GAMES: dict[str, GameEntry] = {
         f"wallgo{n}": GameEntry(rules=WallGoRules(n), view_module="kgw.games.wallgo.view")
         for n in (2, 3, 4)
     },
+    **{
+        f"hitstay{n}": GameEntry(rules=HitStayRules(n), view_module="kgw.games.hitstay.view")
+        for n in range(2, 7)
+    },
 }
 
 LOBBY: tuple[LobbyChoice, ...] = (
     LobbyChoice("omok", "오목", ("omok",)),
     LobbyChoice("wallgo", "벽바둑 Ⅱ", ("wallgo2", "wallgo3", "wallgo4")),
+    LobbyChoice("hitstay", "HIT/STAY", tuple(f"hitstay{n}" for n in range(2, 7))),
 )
 
 

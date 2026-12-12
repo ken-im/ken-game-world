@@ -5,6 +5,7 @@
 
 V1_RoomPoll에 플레이어별 응답 없는 시간(away_seconds) 추가 (3인 이상 게임의 접속 끊김 처리용)
 V2_방 옵션(시간 제한·선 추첨 등) 저장과 재대국 때 이어받기, 차례 마감 시각 기록
+V3_동시 행동으로 시작하는 게임(HIT/STAY)은 차례 좌석 없이 시작하고 마감 시각을 적는다
 """
 
 from __future__ import annotations
@@ -23,7 +24,13 @@ from kgw import config
 from kgw.db.database import session_scope
 from kgw.db.models import ACTIVE_STATUSES, AppUser, GameMove, GameRoom, RoomPlayer, RoomStatus
 from kgw.errors import GameError
-from kgw.games.base import State, initial_state_for, normalize_options
+from kgw.games.base import (
+    State,
+    first_turn,
+    initial_state_for,
+    normalize_options,
+    simultaneous_seats,
+)
 from kgw.games.registry import get_rules
 
 logger = logging.getLogger(__name__)
@@ -441,17 +448,24 @@ def _ensure_no_active_room(session: Session, user_id: int) -> None:
 
 def _start(room: GameRoom) -> None:
     options = (room.state or {}).get("options")
-    state = initial_state_for(get_rules(room.game_key), options)
+    rules = get_rules(room.game_key)
+    state = initial_state_for(rules, options)
     room.status = RoomStatus.PLAYING
-    room.current_seat = state.get("first_seat", 0)
-    room.state = stamp_deadline(state, room.current_seat)
+    room.current_seat = first_turn(rules, state)
+    room.state = stamp_deadline(
+        state, room.current_seat, simultaneous=bool(simultaneous_seats(rules, state))
+    )
     room.started_at = func.now()
 
 
-def stamp_deadline(state: State, current_seat: int | None) -> State:
-    """시간 제한이 있는 게임이면 지금 차례의 마감 시각(epoch 초)을 적은 새 상태를 반환한다."""
+def stamp_deadline(state: State, current_seat: int | None, simultaneous: bool = False) -> State:
+    """시간 제한이 있는 게임이면 지금 차례의 마감 시각(epoch 초)을 적은 새 상태를 반환한다.
+
+    `simultaneous`이면 차례 좌석이 없어도 모두가 고를 마감 시각을 적는다.
+    """
     limit = state.get("time_limit") or 0
     if not limit:
         return state
-    deadline = time.time() + limit if current_seat is not None else None
+    running = current_seat is not None or simultaneous
+    deadline = time.time() + limit if running else None
     return {**state, "turn_deadline": deadline}

@@ -3,6 +3,7 @@
 V1_3인 이상 게임 지원: 기권·접속 끊김 시 그 플레이어만 빠지고 나머지끼리 계속 (2인 게임은 기존과 같음)
 V2_차례 시간 제한: 마감 시각 갱신, 시간 초과 시 게임 규칙의 자동 수로 대신 두기
 V3_무르기(요청 후 상대 수락)와, 자동 수가 없는 게임의 시간 초과 기권
+V4_동시 행동 단계: 차례·version 검사 없이 고르지 않은 좌석 누구나 두고, 시간 초과 시 모두 자동으로 고른다
 """
 
 from __future__ import annotations
@@ -18,11 +19,13 @@ from kgw.db.database import session_scope
 from kgw.db.models import GameMove, GameRoom, RoomPlayer, RoomStatus
 from kgw.errors import GameError
 from kgw.games.base import (
+    GameRules,
     Move,
     State,
     initial_state_for,
     out_seats,
     resigns_on_timeout,
+    simultaneous_seats,
     supports_elimination,
     supports_undo,
 )
@@ -41,16 +44,18 @@ def make_move(user_id: int, room_id: int, move: Move, seen_version: int) -> None
     started = time.perf_counter()
     with session_scope() as session:
         room, seat = _lock_playing_room(session, room_id, user_id)
-        if room.version != seen_version:
+        rules = get_rules(room.game_key)
+        # 동시 행동 중에는 다른 사람이 먼저 골라도 내 선택과 겹치지 않으므로 version을 보지 않는다
+        simultaneous = bool(simultaneous_seats(rules, room.state))
+        if not simultaneous and room.version != seen_version:
             raise GameError("상대가 먼저 두어 화면을 갱신했습니다.")
         pending = (room.state or {}).get("undo_request")
         if isinstance(pending, dict):
             if pending.get("seat") == seat:
                 raise GameError("무르기 요청 중입니다. 취소하거나 상대의 수락을 기다려 주세요.")
             raise GameError("무르기 요청에 먼저 답해 주세요.")
-        if room.current_seat != seat:
+        if not simultaneous and room.current_seat != seat:
             raise GameError("상대 차례입니다.")
-        rules = get_rules(room.game_key)
         error = rules.validate_move(room.state, seat, move)
         if error is not None:
             raise GameError(error)
@@ -61,7 +66,7 @@ def make_move(user_id: int, room_id: int, move: Move, seen_version: int) -> None
         )
         session.add(GameMove(room_id=room_id, move_no=(last_no or 0) + 1, seat=seat, payload=move))
         room.current_seat = result.next_seat
-        room.state = room_service.stamp_deadline(result.state, result.next_seat)
+        room.state = _stamp(rules, result.state, result.next_seat, was_simultaneous=simultaneous)
         room.version += 1
         if result.finished:
             _finish(room, result.winner_seat, result.reason)
@@ -88,29 +93,33 @@ def timeout_move(user_id: int, room_id: int) -> bool:
             return False
         if state.get("undo_request"):
             return False
-        if my_seat in out_seats(rules, room.state) or room.current_seat is None:
+        waiting = simultaneous_seats(rules, room.state)
+        if my_seat in out_seats(rules, room.state) or (room.current_seat is None and not waiting):
             return False
-        seat = room.current_seat
+        seats = waiting or [room.current_seat]
+        seat = seats[0]
         if hasattr(rules, "auto_move"):
-            move = rules.auto_move(room.state, seat)  # type: ignore[attr-defined]
-            error = rules.validate_move(room.state, seat, move)
-            if error is not None:
-                logger.error(
-                    "자동 수가 규칙에 맞지 않음: room_id=%d, %s, %s", room_id, move, error
-                )
-                return False
-            result = rules.apply_move(room.state, seat, move)
             last_no = session.scalar(
                 select(func.max(GameMove.move_no)).where(GameMove.room_id == room_id)
             )
-            session.add(
-                GameMove(room_id=room_id, move_no=(last_no or 0) + 1, seat=seat, payload=move)
-            )
+            new_state = room.state
+            for move_no, seat in enumerate(seats, start=(last_no or 0) + 1):
+                move = rules.auto_move(new_state, seat)  # type: ignore[attr-defined]
+                error = rules.validate_move(new_state, seat, move)
+                if error is not None:
+                    logger.error(
+                        "자동 수가 규칙에 맞지 않음: room_id=%d, %s, %s", room_id, move, error
+                    )
+                    return False
+                result = rules.apply_move(new_state, seat, move)
+                session.add(GameMove(room_id=room_id, move_no=move_no, seat=seat, payload=move))
+                new_state = dict(result.state)
+                if result.finished:
+                    break
             room.current_seat = result.next_seat
-            new_state = dict(result.state)
             if isinstance(new_state.get("last"), dict):
                 new_state["last"] = {**new_state["last"], "auto": True}
-            room.state = room_service.stamp_deadline(new_state, result.next_seat)
+            room.state = _stamp(rules, new_state, result.next_seat)
             room.version += 1
             if result.finished:
                 _finish(room, result.winner_seat, result.reason)
@@ -265,10 +274,20 @@ def _eliminate(room: GameRoom, seat: int, reason: str) -> None:
     same_turn = result.next_seat == room.current_seat
     room.current_seat = result.next_seat
     # 차례가 그대로면 남은 시간도 그대로 둔다
-    room.state = state if same_turn else room_service.stamp_deadline(state, result.next_seat)
+    room.state = state if same_turn else _stamp(rules, state, result.next_seat)
     if result.finished:
         _finish(room, result.winner_seat, result.reason)
     logger.info("플레이어 빠짐: room_id=%d, seat=%d, 사유=%s", room.room_id, seat, reason)
+
+
+def _stamp(
+    rules: GameRules, state: State, next_seat: int | None, was_simultaneous: bool = False
+) -> State:
+    """다음 차례의 마감 시각을 적는다. 동시 행동이 이어지는 중이면 원래 마감을 그대로 둔다."""
+    simultaneous = bool(simultaneous_seats(rules, state))
+    if was_simultaneous and simultaneous:
+        return state
+    return room_service.stamp_deadline(state, next_seat, simultaneous=simultaneous)
 
 
 def _ensure_undo_game(room: GameRoom) -> None:

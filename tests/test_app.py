@@ -75,7 +75,7 @@ def test_wallgo_player_count_is_chosen_when_creating_a_room(
     login(app, "alice")
     click(app, "입장")
     game = next(radio for radio in app.radio if radio.label == "게임 선택")
-    assert list(game.options) == ["오목", "벽바둑 Ⅱ"]
+    assert list(game.options) == ["오목", "벽바둑 Ⅱ", "HIT/STAY"]
     game.set_value("벽바둑 Ⅱ").run()
 
     players = next(radio for radio in app.radio if radio.label == "인원")
@@ -87,6 +87,38 @@ def test_wallgo_player_count_is_chosen_when_creating_a_room(
     active = room_service.find_active_room(alice)
     assert active is not None
     assert active.game_key == "wallgo3"
+
+
+def test_hitstay_room_with_minus3_deck(app: AppTest, make_user: MakeUser) -> None:
+    alice, bob = make_user("alice"), make_user("bob")
+    login(app, "alice")
+    click(app, "입장")
+    game = next(radio for radio in app.radio if radio.label == "게임 선택")
+    game.set_value("HIT/STAY").run()
+    players = next(radio for radio in app.radio if radio.label == "인원")
+    assert list(players.options) == ["2인", "3인", "4인", "5인", "6인"]
+    deck = next(radio for radio in app.radio if radio.label == "덱 구성")
+    deck.set_value("minus3")
+    click(app, "방 만들기")
+
+    active = room_service.find_active_room(alice)
+    assert active is not None
+    assert (active.game_key, active.options["deck"]) == ("hitstay2", "minus3")
+    room_service.join_room(bob, active.room_id)
+    app.run()
+    assert "모두 함께 고르는 차례입니다. 내 선택을 기다리고 있습니다." in texts(app)
+    assert any("1라운드" in text for text in texts(app))
+
+    snapshot = room_service.get_snapshot(active.room_id)
+    assert snapshot is not None
+    game_service.make_move(alice, active.room_id, {"type": "reveal", "card": 0}, 0)
+    app.run()
+    assert "다른 플레이어가 고르는 중입니다 (1/2명 완료)." in texts(app)
+    game_service.make_move(bob, active.room_id, {"type": "reveal", "card": 1}, 0)
+    app.run()
+    lead = room_service.get_snapshot(active.room_id).state["lead_seat"]  # type: ignore[union-attr]
+    expected = "내 차례입니다." if lead == 0 else "상대 차례입니다."
+    assert expected in texts(app)
 
 
 def test_full_flow(app: AppTest, make_user: MakeUser) -> None:

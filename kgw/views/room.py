@@ -7,6 +7,7 @@ V1_3인 이상 게임 지원: 대기 인원 표시, 누구 차례인지 표시, 
 접속 끊긴 플레이어 빼기 (2인 게임 화면은 기존과 같음)
 V2_차례 시간이 지나면 자동 진행 요청
 V3_무르기 요청·수락·거절. 시간 초과 기권은 게임 규칙에 따라 timeout_move가 처리한다
+V4_동시 행동 단계의 진행 문구, 게임별 진행 표시(HIT/STAY는 'N라운드')
 """
 
 from __future__ import annotations
@@ -20,7 +21,14 @@ import streamlit as st
 from kgw import config
 from kgw.db.models import RoomStatus
 from kgw.errors import GameError
-from kgw.games.base import Move, out_seats, supports_elimination, supports_undo
+from kgw.games.base import (
+    Move,
+    out_seats,
+    progress_text,
+    simultaneous_seats,
+    supports_elimination,
+    supports_undo,
+)
 from kgw.games.registry import get_rules, load_view
 from kgw.services import game_service, room_service
 from kgw.services.room_service import RoomPoll, RoomSnapshot
@@ -135,14 +143,15 @@ def _render_players(snapshot: RoomSnapshot) -> None:
         if player.seat in gone:
             text = f"~~{text}~~ (빠짐)"
         parts.append(f"**{text} ◀**" if player.seat == snapshot.current_seat else text)
-    st.markdown(f"{' vs '.join(parts)} · {snapshot.move_count}수")
+    progress = progress_text(rules, snapshot.state, snapshot.move_count)
+    st.markdown(f"{' vs '.join(parts)} · {progress}")
 
 
 def _render_turn(snapshot: RoomSnapshot, my_seat: int, poll: RoomPoll) -> None:
     if supports_elimination(get_rules(snapshot.game_key)):
         _render_turn_multi(snapshot, my_seat, poll)
         return
-    if not _render_undo(snapshot, my_seat):
+    if not _render_simultaneous(snapshot, my_seat) and not _render_undo(snapshot, my_seat):
         if snapshot.current_seat == my_seat:
             st.success("내 차례입니다.")
         else:
@@ -171,13 +180,14 @@ def _render_turn_multi(snapshot: RoomSnapshot, my_seat: int, poll: RoomPoll) -> 
         st.info("게임에서 빠졌습니다. 남은 플레이어들이 끝낼 때까지 지켜볼 수 있습니다.")
         st.button("로비로", on_click=session.leave_room)
         return
-    if snapshot.current_seat == my_seat:
-        st.success("내 차례입니다.")
-    else:
-        current = next((p for p in snapshot.players if p.seat == snapshot.current_seat), None)
-        name = escape(current.display_name) if current else ""
-        label = rules.seat_labels[snapshot.current_seat] if current else ""
-        st.info(f"{label} {name} 차례입니다.")
+    if not _render_simultaneous(snapshot, my_seat):
+        if snapshot.current_seat == my_seat:
+            st.success("내 차례입니다.")
+        else:
+            current = next((p for p in snapshot.players if p.seat == snapshot.current_seat), None)
+            name = escape(current.display_name) if current else ""
+            label = rules.seat_labels[snapshot.current_seat] if current else ""
+            st.info(f"{label} {name} 차례입니다.")
 
     gone = set(out_seats(rules, snapshot.state))
     me = session.user_id()
@@ -208,6 +218,20 @@ def _render_turn_multi(snapshot: RoomSnapshot, my_seat: int, poll: RoomPoll) -> 
         on_click=session.run_action,
         args=(game_service.claim_win, me, snapshot.room_id),
     )
+
+
+def _render_simultaneous(snapshot: RoomSnapshot, my_seat: int) -> bool:
+    """모두 한꺼번에 고르는 단계면 진행 상황을 그리고 True를 반환한다."""
+    rules = get_rules(snapshot.game_key)
+    waiting = simultaneous_seats(rules, snapshot.state)
+    if not waiting:
+        return False
+    total = len(snapshot.players) - len(out_seats(rules, snapshot.state))
+    if my_seat in waiting:
+        st.success("모두 함께 고르는 차례입니다. 내 선택을 기다리고 있습니다.")
+    else:
+        st.info(f"다른 플레이어가 고르는 중입니다 ({total - len(waiting)}/{total}명 완료).")
+    return True
 
 
 def _render_undo(snapshot: RoomSnapshot, my_seat: int) -> bool:

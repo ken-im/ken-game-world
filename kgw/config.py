@@ -27,3 +27,14 @@ ROOM_TITLE_MAX_LENGTH = 30
 
 # 오목
 OMOK_BOARD_SIZE = 15
+
+# HIT/STAY
+HITSTAY_START_CHIPS = 30
+HITSTAY_HAND_SIZE = 3  # 라운드 시작 때 받는 카드 수
+HITSTAY_BASE_BET_STEP_ROUNDS = 3  # 기본 베팅이 이 라운드 수마다 1칩씩 오른다
+HITSTAY_LIMIT_RANGE = (5, 12)  # 8면체 주사위
+# 덱 구성: 카드 값 → 장수 (어느 쪽이든 35장)
+HITSTAY_DECKS: dict[str, dict[int, int]] = {
+    "standard": {-1: 7, 1: 7, 2: 6, 3: 5, 4: 4, 5: 3, 6: 2, 7: 1},
+    "minus3": {-3: 1, -1: 6, 1: 7, 2: 6, 3: 5, 4: 4, 5: 3, 6: 2, 7: 1},
+}
